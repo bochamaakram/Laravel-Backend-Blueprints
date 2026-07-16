@@ -1,0 +1,28 @@
+{
+  "name": "laravel-backend-blueprints",
+  "version": "1.0.0",
+  "description": "Single Source of Truth for Laravel Back Office API Architectures.",
+  "main": "index.js",
+  "bin": {
+    "laravel-backend-blueprints": "./bin/laravel-backend-blueprints"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bochamaakram/Laravel-Backend-Blueprints.git"
+  },
+  "keywords": [
+    "blueprint",
+    "backend",
+    "laravel",
+    "php"
+  ],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/bochamaakram/Laravel-Backend-Blueprints/issues"
+  },
+  "homepage": "https://github.com/bochamaakram/Laravel-Backend-Blueprints#readme"
+}
