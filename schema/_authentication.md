@@ -1,7 +1,7 @@
-# 🔑 Authentication (Laravel Sanctum)
+# 🔑 Authentication (Session-based Web Guard)
 
 > **Status:** Source of Truth  
-> **Last Updated:** 2026-07-16
+> **Last Updated:** 2026-07-27
 
 ---
 
@@ -9,14 +9,14 @@
 
 | Aspect | Decision |
 |--------|----------|
-| Provider | **Laravel Sanctum** — lightweight API token authentication |
-| Method | Sanctum-issued API Token (Bearer token) |
-| Token Verification | `auth:sanctum` native middleware |
-| Token Storage | DB table `personal_access_tokens` (hashed) |
+| Provider | **Laravel Web Guard** — native session-based authentication |
+| Method | Stateful Session Cookies (`laravel_session` and CSRF protection) |
+| Session Verification | `auth` native middleware |
+| Session Storage | Redis / Database / File-backed session store |
 | Password Hashing | `bcrypt` / `argon2` via Laravel's `Hash` facade |
-| Session Management | Stateless API-based (tokens carry specific expirations) |
+| Session Management | Stateful, session expires based on configuration, regenerated on login/logout |
 
-> **Why Laravel Sanctum?** Sanctum provides a featherweight authentication system for SPAs, mobile applications, and simple APIs. It issues simple token pairs stored securely on the client and verified against a hashed record in the database, requiring zero external server calls.
+> **Why Session Auth?** Since Inertia.js shares the same origin between the React frontend and Laravel backend, stateful session authentication is the secure and standard way to authenticate users. It eliminates the overhead of issuing, managing, and storing API Bearer tokens on the client.
 
 ---
 
@@ -24,34 +24,40 @@
 
 ```
 ┌──────────────────────────────────────┐
-│  Client (Frontend / Postman)         │
-│  Sends email/password to login       │
+│  Client (Inertia React Frontend)     │
+│  Visits /login page                  │
 └──────────────────┬───────────────────┘
-                   │  POST /api/v1/auth/login
+                   │  GET /login
                    ▼
 ┌──────────────────────────────────────┐
-│  Laravel API                         │
+│  Laravel Backend                     │
+│  Renders Inertia 'Auth/Login' page   │
+└──────────────────┬───────────────────┘
+                   │
+                   │  User submits credentials
+                   │  POST /login (Axios/Inertia)
+                   ▼
+┌──────────────────────────────────────┐
+│  Laravel Backend                     │
 │  ┌────────────────────────────────┐  │
-│  │  AuthController@login          │  │──── Verifies credentials via Hash::check()
+│  │  AuthController@login          │  │──── Verifies credentials via Auth::attempt()
 │  └───────────────┬────────────────┘  │
 │  ┌───────────────▼────────────────┐  │
-│  │  $user->createToken('api')     │  │──── Generates plainTextToken
+│  │  $request->session()->regenerate()│  │──── Regenerates session ID (prevents fixation)
 │  └───────────────┬────────────────┘  │
-│  ┌───────────────▼────────────────┐  │
-│  │  Return JSON response          │  │──── Returns token to Client
+│  │  Redirect to Intended / Dashboard│  │──── Returns Inertia-compatible redirect
 │  └────────────────────────────────┘  │
 └──────────────────────────────────────┘
                    │
-                   │  Subsequent Request with header:
-                   │  Authorization: Bearer <plainTextToken>
+                   │  Subsequent Requests sent with cookie cookies automatically
                    ▼
 ┌──────────────────────────────────────┐
-│  Laravel API (Protected Route)       │
+│  Laravel Backend (Protected Route)   │
 │  ┌────────────────────────────────┐  │
-│  │  auth:sanctum Middleware       │  │──── Hashes token and checks database
+│  │  auth Middleware               │  │──── Validates session cookie
 │  └───────────────┬────────────────┘  │
 │  ┌───────────────▼────────────────┐  │
-│  │  Injects User into Request      │  │──── $request->user() populated
+│  │  Injects User into Request      │  │──── $request->user() or Auth::user() populated
 │  └───────────────┬────────────────┘  │
 │  │  Controller / Service          │  │
 │  └────────────────────────────────┘  │
@@ -60,20 +66,7 @@
 
 ---
 
-## 3. SDK & Installation
-
-Sanctum is built into Laravel. For configuration validation, ensure api capabilities are active:
-
-```bash
-# Enable API routing and Sanctum in Laravel 11
-php artisan install:api
-```
-
-This command creates the `routes/api.php` file, runs required database migrations (creating `personal_access_tokens` table), and injects Sanctum's configuration into the app bootstrap configuration.
-
----
-
-## 4. Auth Controller Implementation
+## 3. Auth Controller Implementation
 
 ```php
 // app/Http/Controllers/AuthController.php
@@ -81,115 +74,94 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
-use App\Http\Resources\UserResource;
 use App\Models\User;
 use App\Models\Role;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class AuthController extends Controller
 {
-    use Traits\ApiResponses;
-
-    public function register(RegisterRequest $request): JsonResponse
+    public function showLogin(): Response
     {
-        $defaultRole = Role::where('name', 'Viewer')->first();
-
-        $user = User::create([
-            'first_name' => $request->first_name,
-            'last_name' => $request->last_name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password), // Secure hashing
-            'role_id' => $defaultRole->id,
-            'is_active' => true,
-        ]);
-
-        $token = $user->createToken('auth_token')->plainTextToken;
-
-        return $this->success([
-            'user' => new UserResource($user),
-            'access_token' => $token,
-            'token_type' => 'Bearer',
-        ], 201);
+        return Inertia::render('Auth/Login');
     }
 
-    public function login(LoginRequest $request): JsonResponse
+    public function login(LoginRequest $request): RedirectResponse
     {
+        $credentials = $request->only('email', 'password');
+        $remember = $request->boolean('remember', false);
+
         $user = User::where('email', $request->email)->first();
 
-        if (! $user || ! Hash::check($request->password, $user->password)) {
-            throw ValidationException::withMessages([
-                'email' => ['Invalid credentials provided.'],
-            ]);
-        }
-
-        if (! $user->is_active) {
+        if ($user && !$user->is_active) {
             throw ValidationException::withMessages([
                 'email' => ['This user account is suspended.'],
             ]);
         }
 
-        // Update last login timestamp
-        $user->update(['last_login_at' => now()]);
+        if (Auth::attempt($credentials, $remember)) {
+            $request->session()->regenerate(); // Prevent session fixation
 
-        // Revoke existing tokens for single-device session behavior (optional)
-        $user->tokens()->delete();
+            // Update last login timestamp
+            $user->update(['last_login_at' => now()]);
 
-        $token = $user->createToken('auth_token')->plainTextToken;
+            return redirect()->intended(route('dashboard'));
+        }
 
-        return $this->success([
-            'user' => new UserResource($user),
-            'access_token' => $token,
-            'token_type' => 'Bearer',
+        throw ValidationException::withMessages([
+            'email' => ['Invalid credentials provided.'],
         ]);
     }
 
-    public function logout(Request $request): JsonResponse
+    public function logout(Request $request): RedirectResponse
     {
-        // Delete current token in use
-        $request->user()->currentAccessToken()->delete();
+        Auth::guard('web')->logout();
 
-        return $this->noContent();
-    }
+        $request->session()->invalidate();
+        $request->session()->regenerateToken(); // Regenerate CSRF token
 
-    public function me(Request $request): JsonResponse
-    {
-        return $this->success(new UserResource($request->user()));
+        return redirect()->route('login');
     }
 }
 ```
 
 ---
 
-## 5. Auth Routes Setup
+## 4. Auth Routes Setup
+
+Routes are placed in `routes/web.php` and mapped to standard web middleware:
 
 ```php
-// routes/api.php
+// routes/web.php
 use App\Http\Controllers\AuthController;
 use Illuminate\Support\Facades\Route;
 
-// Public authentication routes
-Route::prefix('auth')->group(function () {
-    Route::post('/register', [AuthController::class, 'register']);
+// Guest routes (redirect to dashboard if logged in)
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [AuthController::class, 'login']);
 });
 
-// Protected authentication routes
-Route::middleware('auth:sanctum')->prefix('auth')->group(function () {
-    Route::get('/me', [AuthController::class, 'me']);
-    Route::post('/logout', [AuthController::class, 'logout']);
+// Authenticated routes
+Route::middleware('auth')->group(function () {
+    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 });
 ```
 
 ---
 
-## 6. Security Rules
+## 5. Security Rules
 
-1. **Never** log plain text authentication tokens.
-2. **Never** bypass request validation rules for password and email inputs.
-3. **Always** check `is_active` parameter during credential validations.
-4. **Always** revoke tokens during logout requests to clear the database.
-5. In production environments, set API token expiration inside `config/sanctum.php` (e.g., `expiration => 60` for 1 hour token duration).
-6. Force HTTPS on auth endpoints to prevent token sniffing over open connections on shared hosting environments.
+1. **Always** regenerate the session ID via `$request->session()->regenerate()` upon successful authentication to block session fixation attacks.
+2. **Always** run `$request->session()->invalidate()` and `$request->session()->regenerateToken()` during logout to completely clear active sessions.
+3. **Always** check user `is_active` status before letting them authenticate.
+4. Set secure session attributes in `config/session.php`:
+   - `'secure' => true` (Enforced in production/SSL)
+   - `'http_only' => true` (Blocks JS access to cookie storage)
+   - `'same_site' => 'lax'` (Mitigates CSRF vulnerabilities)
+5. Utilize the `guest` middleware to redirect authenticated users away from authentication pages.

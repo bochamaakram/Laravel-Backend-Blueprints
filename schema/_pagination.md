@@ -1,7 +1,7 @@
 # 📄 Pagination
 
 > **Status:** Source of Truth  
-> **Last Updated:** 2026-07-16
+> **Last Updated:** 2026-07-27
 
 ---
 
@@ -16,48 +16,39 @@
 
 ---
 
-## 2. Query Parameters
+## 2. Response Prop Structure
 
-| Param | Type | Default | Description |
-|-------|------|---------|-------------|
-| `page` | `integer` | `1` | Current page number (1-indexed, offset-only) |
-| `limit` | `integer` | `20` | Max items returned in batch (capped at 100) |
-| `sort_by` | `string` | `created_at` | Database column sorting key |
-| `sort_order`| `string` | `desc` | Direction (`asc` or `desc`) |
-| `search` | `string` | — | Text search parameters |
+In an Inertia monolithic architecture, controllers pass the paginator instance directly as a prop (optionally wrapping it in an API Resource Collection). 
 
----
-
-## 3. Response Format
-
-All paginated responses return formatted data wrapping list items inside the standard envelope:
+The React page component receives the pagination metadata natively:
 
 ```json
 {
-  "success": true,
-  "data": [],
-  "pagination": {
-    "page": 1,
-    "limit": 20,
-    "total": 150,
-    "totalPages": 8,
-    "hasNext": true,
-    "hasPrev": false
-  },
-  "meta": {
-    "requestId": "uuid",
-    "timestamp": "ISO-8601"
+  "products": {
+    "data": [
+      { "id": "uuid-1", "name": "Product A" }
+    ],
+    "links": [
+      { "url": null, "label": "&laquo; Previous", "active": false },
+      { "url": "http://localhost/products?page=1", "label": "1", "active": true },
+      { "url": "http://localhost/products?page=2", "label": "2", "active": false },
+      { "url": "http://localhost/products?page=2", "label": "Next &raquo;", "active": false }
+    ],
+    "current_page": 1,
+    "last_page": 2,
+    "per_page": 20,
+    "total": 35
   }
 }
 ```
 
-*Note: For cursor-based pagination, the `total` and `totalPages` are omitted, and `nextCursor` / `prevCursor` are provided in the pagination block.*
+*Note: For cursor-based pagination, the `total` and `last_page` fields are omitted, and `next_page_url` / `prev_page_url` are utilized to navigate.*
 
 ---
 
-## 4. Query Implementation
+## 3. Query Implementation
 
-Eloquent automatically executes count queries alongside data queries:
+Eloquent automatically executes count queries alongside data queries inside the Service layer:
 
 ```php
 // Inside Service layer
@@ -78,29 +69,41 @@ public function getPaginatedProducts(array $filters): LengthAwarePaginator
 
 ---
 
-## 5. Validation Rules
+## 4. Frontend React Pagination Component
 
-Validate parameters inside the Form Request class:
+To ensure smooth, single-page transitions without full page reloads, the React frontend must render pagination links using Inertia's dynamic `<Link>` component:
 
-```php
-// app/Http/Requests/ListProductsRequest.php
-public function rules(): array
-{
-    return [
-        'page' => 'nullable|integer|min:1',
-        'limit' => 'nullable|integer|min:1|max:100',
-        'sort_by' => 'nullable|string|in:created_at,name,price',
-        'sort_order' => 'nullable|string|in:asc,desc',
-        'search' => 'nullable|string|max:100',
-    ];
+```jsx
+// resources/js/Components/Pagination.jsx
+import React from 'react';
+import { Link } from '@inertiajs/react';
+
+export default function Pagination({ links }) {
+    if (links.length <= 3) return null; // Hide pagination if only "Prev" and "Next" exist
+
+    return (
+        <div className="flex flex-wrap items-center gap-1 mt-4">
+            {links.map((link, index) => (
+                <Link
+                    key={index}
+                    href={link.url || '#'}
+                    className={`px-3 py-1 text-sm border rounded transition-colors duration-150
+                        ${link.active ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white hover:bg-gray-100 text-gray-700'}
+                        ${!link.url ? 'text-gray-300 pointer-events-none' : ''}
+                    `}
+                    dangerouslySetInnerHTML={{ __html: link.label }}
+                />
+            ))}
+        </div>
+    );
 }
 ```
 
 ---
 
-## 6. Rules
+## 5. Rules
 
 1. Capping limit size: **never** let a client fetch more than 100 entries per request. Always validate `limit` parameters inside the Form Request class.
-2. Return complete pagination statistics: clients must receive `totalPages`, `hasNext`, and `hasPrev` to control UI layouts.
-3. Default sort priority is `created_at desc` (newest first).
-4. Use cursor-based pagination for tables containing more than 100k rows (e.g. audit logs or chat history). Deep offset queries (e.g., page 50000) scan large indexes, inducing database locks and degrading o2switch MySQL query slots.
+2. Default sort priority is `created_at desc` (newest first).
+3. **Inertia Links Only**: Frontend navigation elements must utilize `@inertiajs/react` `<Link>` components to maintain SPA state behavior.
+4. Use cursor-based pagination for tables containing more than 100k rows (e.g. audit logs) to prevent MySQL scan locks on shared hosting environments.

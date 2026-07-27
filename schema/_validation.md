@@ -1,7 +1,7 @@
 # Request Validation
 
 > **Status:** Source of Truth  
-> **Last Updated:** 2026-07-16
+> **Last Updated:** 2026-07-27
 
 ---
 
@@ -12,7 +12,7 @@
 | Library | Laravel Form Request Classes |
 | Validation Target | `body` parameters, `query` string parameters, and `route` route params |
 | Location | Prior to Controller (intercepted automatically by HTTP kernel) |
-| Error Output | Custom mapped validation error envelope (`VALIDATION_ERROR`) |
+| Error Output | Automatic redirect back with flash session errors (mapped to React `errors` props) |
 
 ---
 
@@ -28,19 +28,11 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class CreateUserRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
-        // Permission checking is generally handled in middleware,
-        // but can also be verified here.
         return true;
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     */
     public function rules(): array
     {
         return [
@@ -50,109 +42,20 @@ class CreateUserRequest extends FormRequest
                 'string',
                 'min:8',
                 'max:128',
-                'regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])/' // Uppercase, lowercase, digit, special char
             ],
             'first_name' => 'required|string|min:1|max:100',
             'last_name' => 'required|string|min:1|max:100',
             'role_id' => 'required|exists:roles,id',
         ];
     }
-
-    /**
-     * Get custom messages for validator errors.
-     */
-    public function messages(): array
-    {
-        return [
-            'password.regex' => 'Password must contain at least one uppercase letter, one lowercase letter, one digit, and one special character.',
-        ];
-    }
 }
 ```
 
 ---
 
-## 3. Core Form Requests
+## 3. Usage in Controller
 
-### 3.1 Update User Request
-Handles updating user parameters, resolving resource uniqueness excluding the current user:
-
-```php
-// app/Http/Requests/UpdateUserRequest.php
-namespace App\Http\Requests;
-
-use Illuminate\Foundation\Http\FormRequest;
-
-class UpdateUserRequest extends FormRequest
-{
-    public function authorize(): bool
-    {
-        return true;
-    }
-
-    public function rules(): array
-    {
-        // Retrieve route parameter ID (e.g. users/{user})
-        $userId = $this->route('user');
-
-        return [
-            'email' => 'nullable|email|max:255|unique:users,email,' . $userId,
-            'first_name' => 'nullable|string|min:1|max:100',
-            'last_name' => 'nullable|string|min:1|max:100',
-            'is_active' => 'nullable|boolean',
-            'role_id' => 'nullable|exists:roles,id',
-        ];
-    }
-}
-```
-
-### 3.2 List Users Query Request
-Handles query validations for filtering, pagination, and sorting:
-
-```php
-// app/Http/Requests/ListUsersRequest.php
-namespace App\Http\Requests;
-
-use Illuminate\Foundation\Http\FormRequest;
-
-class ListUsersRequest extends FormRequest
-{
-    public function authorize(): bool
-    {
-        return true;
-    }
-
-    public function rules(): array
-    {
-        return [
-            'page' => 'nullable|integer|min:1',
-            'limit' => 'nullable|integer|min:1|max:100',
-            'sort_by' => 'nullable|string|in:created_at,email,first_name',
-            'sort_order' => 'nullable|string|in:asc,desc',
-            'search' => 'nullable|string|max:100',
-            'is_active' => 'nullable|boolean',
-            'role_id' => 'nullable|integer',
-        ];
-    }
-
-    protected function prepareForValidation(): void
-    {
-        // Enforce default values before running rules
-        $this->merge([
-            'page' => $this->query('page', 1),
-            'limit' => $this->query('limit', 20),
-            'sort_by' => $this->query('sort_by', 'created_at'),
-            'sort_order' => $this->query('sort_order', 'desc'),
-        ]);
-    }
-}
-```
-
----
-
-## 4. Usage in Controller
-
-Form Requests are injected directly into controller methods:
+Form Requests are injected directly into controller methods. If validation succeeds, execution proceeds. If it fails, an exception is thrown, which redirects the user back to the form page:
 
 ```php
 // app/Http/Controllers/UserController.php
@@ -160,63 +63,83 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\CreateUserRequest;
 use App\Http\Requests\ListUsersRequest;
-use App\Http\Requests\UpdateUserRequest;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class UserController extends Controller
 {
-    public function store(CreateUserRequest $request): JsonResponse
+    public function store(CreateUserRequest $request): RedirectResponse
     {
         // Validated data is accessed via $request->validated()
-        $data = $request->validated();
+        $this->service->create($request->validated());
         
-        // Controller business logic ...
-    }
-
-    public function index(ListUsersRequest $request): JsonResponse
-    {
-        $filters = $request->validated();
-        
-        // Query lists ...
+        return redirect()->route('users.index')
+            ->with('success', 'User created successfully.');
     }
 }
 ```
 
 ---
 
-## 5. Error Response Format
+## 4. Error Propagation & React Consumer Pattern
 
-When validation fails, the global exception handler catches `ValidationException` and returns the standard envelope:
+When validation fails, Laravel throws a `ValidationException`. The framework intercepts this exception, redirects the client back to the previous page (returning an HTTP 302 or 303 response), and stores the validation errors in the session.
 
-```json
-{
-  "success": false,
-  "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "Validation failed",
-    "details": {
-      "errors": {
-        "email": [
-          "The email field is required."
-        ],
-        "password": [
-          "The password field must be at least 8 characters."
-        ]
-      }
-    }
-  },
-  "meta": {
-    "requestId": "abc-123",
-    "timestamp": "2026-07-16T22:45:00+01:00"
-  }
+Inertia's frontend client detects the redirect, updates the page props, and populates the `errors` object.
+
+### Frontend React Code Example:
+```jsx
+import React from 'react';
+import { useForm } from '@inertiajs/react';
+
+export default function CreateUser() {
+    const { data, setData, post, errors, processing } = useForm({
+        first_name: '',
+        last_name: '',
+        email: '',
+        role_id: '',
+    });
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        post('/users');
+    };
+
+    return (
+        <form onSubmit={handleSubmit}>
+            <div>
+                <label>First Name</label>
+                <input 
+                    type="text" 
+                    value={data.first_name} 
+                    onChange={e => setData('first_name', e.target.value)} 
+                />
+                {errors.first_name && <p className="text-red-500">{errors.first_name}</p>}
+            </div>
+
+            <div>
+                <label>Email</label>
+                <input 
+                    type="email" 
+                    value={data.email} 
+                    onChange={e => setData('email', e.target.value)} 
+                />
+                {errors.email && <p className="text-red-500">{errors.email}</p>}
+            </div>
+
+            <button type="submit" disabled={processing}>Save User</button>
+        </form>
+    );
 }
 ```
 
 ---
 
-## 6. Rules
+## 5. Rules
 
-1. **Every** controller method executing database operations on user-supplied inputs must map an explicit Form Request class.
-2. Validation parsing must occur **after** Sanctum authentication resolves the user token.
+1. **Every** controller method executing database mutations on user-supplied inputs must map an explicit Form Request class.
+2. Validation parsing must occur **after** session authentication resolves the authenticated user.
 3. String inputs should be trimmed and sanitized using Laravel's core `TrimStrings` middleware (enabled globally).
 4. **Never** run validation rules inside services or controllers directly. Use Form Request wrappers to ensure clean separation of concerns.
+5. All validation error keys returned to React components must match the field name keys submitted in the request payload.

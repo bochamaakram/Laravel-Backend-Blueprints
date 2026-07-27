@@ -1,7 +1,7 @@
 # 🔒 Security
 
 > **Status:** Source of Truth  
-> **Last Updated:** 2026-07-16
+> **Last Updated:** 2026-07-27
 
 ---
 
@@ -20,29 +20,28 @@ Security headers are set using a custom global middleware (e.g., `SecureHeadersM
 
 ---
 
-## 2. CORS Configuration
+## 2. CORS (Cross-Origin Resource Sharing)
 
-CORS policies are defined inside `config/cors.php` and managed natively in the HTTP routing kernel:
+In an Inertia monolith application, CORS is largely irrelevant because the React frontend assets and backend controller endpoints are hosted on the **same origin** (same domain and port). Consequently, cross-origin restrictions do not block navigation or data synchronization.
 
-```php
-// config/cors.php
-return [
-    'paths' => ['api/*', 'sanctum/csrf-cookie'],
-    'allowed_methods' => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    'allowed_origins' => explode(',', env('CORS_ALLOWED_ORIGINS', 'http://localhost:3000')),
-    'allowed_origins_patterns' => [],
-    'allowed_headers' => ['Content-Type', 'X-Requested-With', 'Authorization', 'X-Request-Id'],
-    'exposed_headers' => ['X-Request-Id', 'X-RateLimit-Limit', 'X-RateLimit-Remaining'],
-    'max_age' => 86400, // 24-hour preflight cache
-    'supports_credentials' => true,
-];
-```
+If auxiliary API routes are introduced, CORS policies should be explicitly configured inside `config/cors.php` following tight origin mappings (never use wildcards `*` in production environments).
 
 ---
 
-## 3. Input Sanitization & SQL Injection Prevention
+## 3. CSRF (Cross-Site Request Forgery) Protection
 
-### 3.1 SQL Injection
+Since the frontend is stateful (session cookies authenticate users), CSRF protection is **mandatory** for every state-mutating request (POST, PUT, PATCH, DELETE).
+
+### CSRF Protocol Flow:
+1. When the initial Inertia page template loads, Laravel writes an encrypted CSRF token to an encrypted cookie (`XSRF-TOKEN`).
+2. Inertia's underlying network client (Axios) automatically reads this cookie and appends it as the `X-XSRF-TOKEN` header on all mutative requests.
+3. Laravel's `VerifyCsrfToken` middleware checks the request header against the active session token. If they do not match, an HTTP 419 Page Expired response is returned.
+
+---
+
+## 4. Input Sanitization & SQL Injection Prevention
+
+### 4.1 SQL Injection
 - Laravel's **Eloquent ORM** and **Query Builder** utilize PDO parameter binding for all queries automatically.
 - **Never** inject unescaped parameters directly into raw SQL expressions (e.g., `whereRaw`). Always use bindings:
   ```php
@@ -53,21 +52,9 @@ return [
   User::whereRaw("first_name = ?", [$request->name])->get();
   ```
 
-### 3.2 XSS Protection
+### 4.2 XSS Protection
 - Validate all incoming string payloads using Form Requests.
-- For rich-text fields, pass inputs through a HTML Purifier library (e.g., `mews/purifier`) before saving to database.
-
----
-
-## 4. Authentication Security
-
-- Use Laravel's **Hash** facade (Bcrypt / Argon2) to hash passwords on registration and checks on login:
-  ```php
-  $hashedPassword = Hash::make($plainPassword);
-  ```
-- **Never** write plain-text passwords to the database.
-- Configure token expirations in `config/sanctum.php`.
-- Force HTTPS connection limits for auth routing in shared hosting.
+- For rich-text fields, pass inputs through a HTML Purifier library (e.g., `mews/purifier`) before saving to the database.
 
 ---
 
@@ -78,8 +65,6 @@ Before making outgoing HTTP requests (via Laravel's `Http` client or `Guzzle`), 
 ```php
 // app/Helpers/UrlSecurity.php
 namespace App\Helpers;
-
-use App\Exceptions\AppException;
 
 class UrlSecurity
 {
@@ -110,21 +95,24 @@ class UrlSecurity
 
 ---
 
-## 6. Dependency Security (Composer Audit)
+## 6. Dependency Security (Composer & NPM Audit)
 
 Ensure dependency checks run as part of the integration pipeline:
 
 ```bash
-# Audits installed php packages against known vulnerabilities
+# Audit installed php packages against known vulnerabilities
 composer audit
+
+# Audit frontend packages
+npm audit
 ```
 
 ---
 
 ## 7. Rules
 
-1. **Never** disable CORS or set `allowed_origins => ['*']` in production configurations.
+1. **Never** disable CSRF protection middleware (`VerifyCsrfToken` / `ValidateCsrfToken`) for mutative routes.
 2. Disable SQL errors printing in production (set `APP_DEBUG=false` in o2switch `.env`).
 3. Hash passwords using `Hash::make()` — do not write custom hashing algorithms.
 4. Outgoing requests to unknown external URLs must pass through `UrlSecurity::validateOutboundUrl()`.
-5. Run `composer audit` checks in CI/CD before launching updates.
+5. Run both `composer audit` and `npm audit` checks in CI/CD before launching updates.

@@ -1,7 +1,7 @@
 # 🚦 Rate Limiting
 
 > **Status:** Source of Truth  
-> **Last Updated:** 2026-07-16
+> **Last Updated:** 2026-07-27
 
 ---
 
@@ -22,10 +22,10 @@ We define explicit rate limiting tiers matching core transaction vulnerabilities
 
 | Tier Name | Time Window | Max Requests | Applied To |
 |-----------|-------------|--------------|------------|
-| `global` | 15 minutes | 100 requests | Every API endpoint globally |
-| `auth` | 15 minutes | 10 requests | `/auth/login`, `/auth/register` |
-| `password-reset` | 1 hour | 3 requests | `/auth/forgot-password` |
-| `api` | 1 minute | 60 requests | Logged-in authenticated sessions |
+| `global` | 15 minutes | 100 requests | Every route endpoint globally |
+| `auth` | 15 minutes | 10 requests | `/login`, `/register` mutations |
+| `password-reset` | 1 hour | 3 requests | `/forgot-password` |
+| `web` | 1 minute | 60 requests | Logged-in authenticated sessions |
 
 ---
 
@@ -61,8 +61,8 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perHour(3)->by($request->ip());
         });
 
-        // 4. Standard authenticated user api limits
-        RateLimiter::for('api', function (Request $request) {
+        // 4. Standard authenticated user web limits
+        RateLimiter::for('web', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
     }
@@ -73,17 +73,19 @@ class AppServiceProvider extends ServiceProvider
 Assign limits using the standard `throttle` route middleware:
 
 ```php
-// routes/api.php
+// routes/web.php
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\UserController;
 
 // Global throttling applied at group level
 Route::middleware(['throttle:global'])->group(function () {
     
     // Auth route throttling
-    Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:auth');
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:auth');
     
     // Logged-in throttling
-    Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
+    Route::middleware(['auth', 'throttle:web'])->group(function () {
         Route::get('/users', [UserController::class, 'index']);
     });
 });
@@ -106,6 +108,7 @@ When rate limit check runs, the HTTP response includes headers automatically:
 
 ## 5. Rules
 
-1. **Always** apply the `global` rate limiter to the top level API group.
-2. Throttling triggers must throw `ThrottleRequestsException` resulting in a **429** HTTP code matching the standard error response envelope (handled in `_error_handling.md`).
+1. **Always** apply the `global` rate limiter to the top level web route group.
+2. Throttling triggers must throw `ThrottleRequestsException` resulting in a **429** HTTP code rendering the standard error page (handled in `_error_handling.md`).
 3. For **o2switch**, configure cache driver (`CACHE_STORE=file` or `CACHE_STORE=database`) inside `.env` to ensure requests states are stored persistently. Do not use `array` cache in production.
+4. React frontend forms must capture 429 status exceptions gracefully and inform the user of the lockout window length.

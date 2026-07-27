@@ -2,7 +2,7 @@
 
 > **Status:** Source of Truth  
 > **Applies to:** All Laravel backend code  
-> **Last Updated:** 2026-07-16
+> **Last Updated:** 2026-07-27
 
 ---
 
@@ -42,7 +42,7 @@
 | Constant | `SCREAMING_SNAKE_CASE` | `STATUS_ACTIVE` |
 | Property / Variable | `camelCase` (or `snake_case` in models) | `$productId` |
 | DB Column | `snake_case` | `role_id` |
-| Route path | `kebab-case` plural | `/api/v1/user-roles` |
+| Route path | `kebab-case` plural | `/user-roles` |
 | Route name | `snake_case` dot notation | `users.show` |
 | Env variable | `SCREAMING_SNAKE_CASE` | `DB_DATABASE` |
 
@@ -96,7 +96,7 @@ use App\Models\AuditLog;
 ```
 Layer         │ Allowed Dependencies              │ Forbidden
 ──────────────┼───────────────────────────────────┼───────────────────────────
-Route (api.php)│ Controller, Middleware            │ Service, Model, DB
+Route(web.php)│ Controller, Middleware            │ Service, Model, DB
 Form Request  │ Model (for authorization check)   │ Service, Controller
 Controller    │ Service, Resource, Form Request   │ Direct Database/SQL
 Service       │ Model, other Services, DB         │ HTTP Request, Response
@@ -129,7 +129,7 @@ Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`, `perf`, `ci`
 
 | Package | Purpose |
 |---------|---------|
-| `laravel/sanctum` | API token authentication |
+| `inertiajs/inertia-laravel` | Inertia.js Laravel adapter |
 | `spatie/laravel-permission` | Roles and permissions (RBAC) |
 | `pestphp/pest` | Testing Framework (Modern alternative to PHPUnit) |
 | `fakerphp/faker` | Seeding / test data generation |

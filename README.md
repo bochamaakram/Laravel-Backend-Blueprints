@@ -1,73 +1,44 @@
-# Laravel Backend Blueprints — Architecture Blueprint
+# Laravel & Inertia.js (React) Backend Blueprints
 
-**Single Source of Truth for Laravel Back Office API Architectures.**
+**Standardized Architecture Blueprints for Modern Monolith Web Applications.**
 
-Laravel Backend Blueprints is an industry-grade, schema-driven blueprint repository designed to define, structure, and document Back Office Laravel APIs. It provides a set of standardized project instructions that can be synced to your local machine for use with AI coding assistants.
+This repository contains 22 production-tested architectural specifications for Laravel 11 and Inertia.js (React). It serves as an immutable **Source of Truth** to ensure clean coding patterns, session authentication, CSRF-safe mutations, and structured frontend-backend interactions. 
+
+Syncing these blueprints into your project helps maintain consistency across teams and guides AI coding assistants (Gemini, Claude, Cursor, Copilot) to generate code that strictly conforms to your established standards.
 
 ---
 
-## Features at a Glance
+## Key Features
 
-- **Standardized Blueprints**: 22 production-tested backend architecture specifications designed specifically for Laravel 11.
-- **Local Sync Engine**: Easily install or update blueprints with the interactive installer.
-- **AI-Agent Ready**: Immutable guidelines structured for AI-assisted development tools (Gemini, Claude, Cursor, Copilot, etc.).
-- **Docker scaffolding**: Automatically generate ready-to-use Dockerfiles, Nginx configs, and Supervisor configurations optimized for Laravel.
+- **Modern Monolith Stack**: Laravel 11 (PHP), Eloquent ORM, MySQL, and Inertia.js with React.
+- **Inertia Response Contracts**: Clear definitions for page renderings, lazy properties, and redirects via session flash data.
+- **Session Authentication**: Native stateful cookie authentication (Web guard) replacing Bearer tokens.
+- **CSRF Protection**: Stateful request verification on all mutations (Axios + XSRF cookies).
+- **Validation Propagation**: Automated form redirect-back validation rules mapped directly to React props.
+- **AI-Agent Ready**: Integrated instructions formatted for prompt injection into AI code builders.
 
 ---
 
 ## Quick Start for Developers
 
-Run this inside your Laravel project folder:
+Run the installer inside your unified Laravel project directory to sync blueprints:
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/bochamaakram/Laravel-Backend-Blueprints/main/install.sh | bash
 ```
 
-Alternatively, you can run the interactive CLI tool using `npx`:
+Alternatively, initialize through `npx`:
 
 ```bash
 npx laravel-backend-blueprints init
 ```
 
-### Installation Steps
+### Feeding Blueprints to AI Agents
 
-The installer runs an interactive wizard:
-
-**Backend Blueprints** (pick one):
-- `1` All Blueprints — Complete 22-specification suite *(recommended)*
-- `2` Category-based — Choose by category (Meta, Auth, Data, Core API, DevOps, SEO/GEO)
-- `3` Custom — Select individual blueprints one by one
-
----
-
-## Post-Installation Usage
-
-After installation, copy the following system prompt and send it to your AI agent (Gemini, Claude, GPT, Cursor, etc.):
+Once installed, include this system prompt in your AI agent context to enforce consistency:
 
 ```text
-Before starting, read `.laravel-blueprints/schema/_overview.md` and adhere to all
-architectural boundaries, code conventions, schemas, and API response rules defined
+Before generating or modifying code, read `.laravel-blueprints/schema/_overview.md` and adhere to all 
+architectural boundaries, controller/view standards, security constraints, and naming conventions defined 
 in `.laravel-blueprints/schema/`.
-```
-
----
-
-## What Gets Installed
-
-```text
-.laravel-blueprints/
-└── schema/                        ← Laravel architecture blueprints
-    ├── _overview.md
-    ├── _authentication.md
-    └── ... (up to 22 files)
-```
-
----
-
-## Generating Docker files
-
-To generate Laravel Docker setups (Dockerfile, Docker Compose, Nginx, and Supervisord), run:
-
-```bash
-npx laravel-backend-blueprints docker
 ```

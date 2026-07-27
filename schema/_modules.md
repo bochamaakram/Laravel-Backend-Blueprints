@@ -1,25 +1,25 @@
 # 🧩 Module Generation Pattern
 
 > **Status:** Source of Truth  
-> **Last Updated:** 2026-07-16
+> **Last Updated:** 2026-07-27
 
 ---
 
 ## 1. Module Scaffold
 
-Every feature module inside the application follows standard Laravel conventions, decoupling request routing, validation, controller mappings, business services, Eloquent models, data serializers (Resources), and tests:
+Every feature module inside the application follows standard Laravel conventions integrated with Inertia.js views:
 
 ```
-backend/
+app_name/
 ├── app/
 │   ├── Http/
 │   │   ├── Controllers/
-│   │   │   └── ProductController.php      # Controller (thin)
+│   │   │   └── ProductController.php      # Controller (thin, returns Inertia views/redirects)
 │   │   ├── Requests/
 │   │   │   ├── CreateProductRequest.php   # Insert request validator
 │   │   │   └── UpdateProductRequest.php   # Edit request validator
 │   │   └── Resources/
-│   │       └── ProductResource.php        # JSON envelope serializer
+│   │       └── ProductResource.php        # Serializer for React Page props
 │   ├── Models/
 │   │   └── Product.php                    # Eloquent model (Active Record)
 │   └── Services/
@@ -29,9 +29,17 @@ backend/
 │   │   └── ProductFactory.php             # Seed data factory
 │   └── migrations/
 │       └── xxxx_xx_xx_xxxxxx_create_products_table.php
+├── resources/
+│   └── js/
+│       └── Pages/
+│           └── Product/                   # Inertia React Page Components
+│               ├── Index.jsx              # Product Listing screen
+│               ├── Create.jsx             # Product Creation Form
+│               ├── Edit.jsx               # Product Editing Form
+│               └── Show.jsx               # Product Detail screen
 └── tests/
     └── Feature/
-        └── ProductControllerTest.php      # Functional endpoint test
+        └── ProductControllerTest.php      # Functional controller test checking Inertia views
 ```
 
 ---
@@ -39,20 +47,20 @@ backend/
 ## 2. Layer Templates
 
 ### 2.1 Router
-Routes are declared in `routes/api.php` under the Sanctum protection layer:
+Routes are declared in `routes/web.php` under the standard auth session protection layer:
 
 ```php
-// routes/api.php
+// routes/web.php
 use App\Http\Controllers\ProductController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
-    Route::apiResource('products', ProductController::class);
+Route::middleware(['auth'])->group(function () {
+    Route::resource('products', ProductController::class);
 });
 ```
 
 ### 2.2 Controller
-Thin controllers handle HTTP parameters and invoke core services:
+Thin controllers handle HTTP parameters, invoke core services, render Inertia views, or issue redirects:
 
 ```php
 // app/Http/Controllers/ProductController.php
@@ -63,7 +71,9 @@ use App\Http\Requests\UpdateProductRequest;
 use App\Http\Requests\ListProductsRequest;
 use App\Http\Resources\ProductResource;
 use App\Services\ProductService;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class ProductController extends Controller
 {
@@ -74,40 +84,67 @@ class ProductController extends Controller
         $this->service = $service;
     }
 
-    public function index(ListProductsRequest $request): JsonResponse
+    public function index(ListProductsRequest $request): Response
     {
         $paginated = $this->service->findAll($request->validated());
-        return $this->paginated($paginated, ProductResource::class);
+        
+        return Inertia::render('Product/Index', [
+            'products' => ProductResource::collection($paginated),
+            'filters' => $request->only('search', 'sort_by', 'sort_order'),
+        ]);
     }
 
-    public function store(CreateProductRequest $request): JsonResponse
+    public function create(): Response
+    {
+        return Inertia::render('Product/Create');
+    }
+
+    public function store(CreateProductRequest $request): RedirectResponse
     {
         $product = $this->service->create($request->validated());
-        return $this->created(new ProductResource($product));
+
+        return redirect()->route('products.index')
+            ->with('success', 'Product created successfully.');
     }
 
-    public function show(string $id): JsonResponse
+    public function show(string $id): Response
     {
         $product = $this->service->findById($id);
-        return $this->success(new ProductResource($product));
+
+        return Inertia::render('Product/Show', [
+            'product' => new ProductResource($product),
+        ]);
     }
 
-    public function update(UpdateProductRequest $request, string $id): JsonResponse
+    public function edit(string $id): Response
     {
-        $product = $this->service->update($id, $request->validated());
-        return $this->success(new ProductResource($product));
+        $product = $this->service->findById($id);
+
+        return Inertia::render('Product/Edit', [
+            'product' => new ProductResource($product),
+        ]);
     }
 
-    public function destroy(string $id): JsonResponse
+    public function update(UpdateProductRequest $request, string $id): RedirectResponse
+    {
+        $this->service->update($id, $request->validated());
+
+        return redirect()->route('products.index')
+            ->with('success', 'Product updated successfully.');
+    }
+
+    public function destroy(string $id): RedirectResponse
     {
         $this->service->delete($id);
-        return $this->noContent();
+
+        return redirect()->back()
+            ->with('success', 'Product deleted successfully.');
     }
 }
 ```
 
 ### 2.3 Service Layer
-All business logic, security permissions checks, database queries, and auditing hooks execute in Service classes:
+All business logic, permission gates, database queries, and auditing hooks execute in Service classes:
 
 ```php
 // app/Services/ProductService.php
@@ -195,8 +232,8 @@ class Product extends Model
 }
 ```
 
-### 2.5 API JSON Resource
-Standardizes the structure returned by API controllers:
+### 2.5 JSON Resource serializer
+Serializes resources to match JavaScript naming conventions (camelCase) passed down to React:
 
 ```php
 // app/Http/Resources/ProductResource.php
@@ -230,9 +267,10 @@ class ProductResource extends JsonResource
 - [ ] Create the Model class file with `HasUuids` and `SoftDeletes` traits in `app/Models/`
 - [ ] Run migration command: `php artisan migrate`
 - [ ] Register validation requests: `CreateRequest` and `UpdateRequest` in `app/Http/Requests/`
-- [ ] Create API Resource mapper: `app/Http/Resources/`
+- [ ] Create Serializer Resource: `app/Http/Resources/`
 - [ ] Create the domain service layer: `app/Services/`
 - [ ] Create the controller: `app/Http/Controllers/`
-- [ ] Register API routing mappings inside `routes/api.php`
+- [ ] Register routing resource mappings inside `routes/web.php`
 - [ ] Declare new permissions in database seeder matrices and run `php artisan db:seed`
+- [ ] Create React Page components under `resources/js/Pages/ModuleName/` (`Index.jsx`, `Create.jsx`, `Edit.jsx`, `Show.jsx`)
 - [ ] Implement feature routing coverage tests inside `tests/Feature/`

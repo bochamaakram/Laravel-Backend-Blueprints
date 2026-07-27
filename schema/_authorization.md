@@ -1,7 +1,7 @@
 # 🛡️ Authorization (RBAC)
 
 > **Status:** Source of Truth  
-> **Last Updated:** 2026-07-16
+> **Last Updated:** 2026-07-27
 
 ---
 
@@ -22,8 +22,8 @@
 
 The package automatically handles mapping tables:
 
-- `roles`: `id`, `name`, `guard_name` ('api')
-- `permissions`: `id`, `name`, `resource`, `action`, `guard_name` ('api')
+- `roles`: `id`, `name`, `guard_name` ('web')
+- `permissions`: `id`, `name`, `resource`, `action`, `guard_name` ('web')
 - `role_has_permissions`: Pivot mapping roles to permissions.
 - `model_has_roles`: Polylink connecting User to Role.
 
@@ -76,14 +76,14 @@ class AppServiceProvider extends ServiceProvider
 ```
 
 ### 4.2 Route Protection
-API routes are secured using Sanctum's authentication guard, and checked for permissions using Laravel's standard `can:` middleware or Spatie's permission middleware:
+Web routes are secured using session authentication guard (`auth`), and checked for permissions using Laravel's standard `can:` middleware or Spatie's permission middleware:
 
 ```php
-// routes/api.php
+// routes/web.php
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware(['auth:sanctum'])->group(function () {
+Route::middleware(['auth'])->group(function () {
     // Standard user operations
     Route::post('/users', [UserController::class, 'store'])
         ->middleware('can:user:create');
@@ -137,6 +137,6 @@ class UserPolicy
 ## 6. Rules
 
 1. **Never** hardcode role name checks (e.g., `if ($user->hasRole('Admin'))`) inside business logic. Always validate permissions (e.g., `if ($user->can('user:update'))`).
-2. Authentication middleware (`auth:sanctum`) **must** always run before authorization checks.
+2. Authentication middleware (`auth`) **must** always run before authorization checks.
 3. Every new database model or resource module **must** register its core permission hooks in this matrix and write appropriate seeding configurations.
 4. Role assignments are restricted to users possessing both `user:update` and `role:read` permissions.

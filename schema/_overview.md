@@ -1,14 +1,14 @@
 # 📐 Back Office — Architecture Overview
 
 > **Status:** Source of Truth  
-> **Stack:** Laravel (PHP) · Eloquent ORM · MySQL · Laravel Sanctum  
-> **Last Updated:** 2026-07-16
+> **Stack:** Laravel (PHP) · Eloquent ORM · MySQL · Inertia.js · React  
+> **Last Updated:** 2026-07-27
 
 ---
 
 ## 1. Purpose
 
-This directory (`/schema/`) is the **single, authoritative blueprint** for every layer of the Back Office API. Any code-generation agent, developer, or CI pipeline **MUST** treat these files as immutable specifications unless a human maintainer explicitly revises them.
+This directory (`/schema/`) is the **single, authoritative blueprint** for every layer of the Back Office monorepo. Any code-generation agent, developer, or CI pipeline **MUST** treat these files as immutable specifications unless a human maintainer explicitly revises them.
 
 ---
 
@@ -16,8 +16,8 @@ This directory (`/schema/`) is the **single, authoritative blueprint** for every
 
 | # | Principle | Rationale |
 |---|-----------|-----------|
-| 1 | **Schema-First** | Database models, request validations, and resources are derived from these docs — never ad-hoc. |
-| 2 | **Separation of Concerns** | Routes → Form Requests → Controllers → Services → Eloquent Models. No layer may skip another. |
+| 1 | **Schema-First** | Database models, request validations, and view components are derived from these docs — never ad-hoc. |
+| 2 | **Separation of Concerns** | Routes → Form Requests → Controllers → Services → Eloquent Models → Inertia Props. No layer may skip another. |
 | 3 | **Fail-Safe Defaults** | Every endpoint is authenticated & authorized unless explicitly marked `@public`. |
 | 4 | **Idempotent Mutations** | PUT/PATCH operations produce the same result regardless of how many times they run. |
 | 5 | **Auditable** | Every write operation produces an audit-trail entry automatically (via Eloquent Observers). |
@@ -33,22 +33,22 @@ This directory (`/schema/`) is the **single, authoritative blueprint** for every
 | [`_filestructure.md`](./_filestructure.md) | Meta | Standardized high-level project file structure (Laravel 11 monorepo layout) |
 | [`_conventions.md`](./_conventions.md) | Meta | Naming, coding style (PSR-12), namespace, folder conventions |
 | [`_environment.md`](./_environment.md) | Config | Environment variables & configuration management (config files only) |
-| [`_authentication.md`](./_authentication.md) | Auth | Laravel Sanctum integration, token generation, API route protection |
+| [`_authentication.md`](./_authentication.md) | Auth | Laravel Session Authentication, login/logout redirects, and sharing authentication state |
 | [`_authorization.md`](./_authorization.md) | Auth | RBAC model, permissions matrix, Gates/Policies implementation (Spatie Permission) |
 | [`_middleware.md`](./_middleware.md) | Core | Global & route-level middleware stack (`bootstrap/app.php` registration) |
-| [`_error_handling.md`](./_error_handling.md) | Core | Exception rendering, exception mapping, standard response envelope |
+| [`_error_handling.md`](./_error_handling.md) | Core | Exception rendering, exception mapping, Inertia error views |
 | [`_database.md`](./_database.md) | Data | Laravel migrations, Eloquent schema models, seeding strategy |
-| [`_validation.md`](./_validation.md) | Core | Request validation with Laravel Form Request classes |
-| [`_api_response.md`](./_api_response.md) | Core | Standardized API response envelope (Controller Traits & API Resources) |
+| [`_validation.md`](./_validation.md) | Core | Request validation with Laravel Form Request classes and Inertia error sharing |
+| [`_inertia_response.md`](./_inertia_response.md) | Core | Standardized Inertia response envelope (Inertia::render, props standard, redirects, flash data) |
 | [`_logging.md`](./_logging.md) | Ops | Monolog structured logging, request context tracing (`requestId`) |
 | [`_testing.md`](./_testing.md) | QA | Testing strategy (Pest/PHPUnit), factories, database resetting |
 | [`_deployment.md`](./_deployment.md) | Ops | Docker local setup, o2switch cPanel Shared Hosting deployment, optimizations |
 | [`_modules.md`](./_modules.md) | Feature | Module generation pattern & CRUD scaffold (Controllers, Services, Models) |
 | [`_audit.md`](./_audit.md) | Core | Audit trail system & change-tracking via Eloquent observers |
-| [`_pagination.md`](./_pagination.md) | Core | Offset & cursor pagination response contract in Laravel |
+| [`_pagination.md`](./_pagination.md) | Core | Paginator state sharing in Inertia props |
 | [`_file_upload.md`](./_file_upload.md) | Feature | Storage facade upload handling, disk layout, & magic-bytes MIME validation |
 | [`_rate_limiting.md`](./_rate_limiting.md) | Security | Cache-backed Rate Limiting & throttle middleware configuration |
-| [`_security.md`](./_security.md) | Security | CORS config, CSRF exemptions, SQL injection prevention, SSRF protection |
+| [`_security.md`](./_security.md) | Security | CSRF validation, SQL injection prevention, SSRF protection |
 
 ---
 
@@ -56,34 +56,35 @@ This directory (`/schema/`) is the **single, authoritative blueprint** for every
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│              CLIENT (SPA / Mobile / Postman)            │
-│           Uses Sanctum token in Authorization header    │
+│                CLIENT (React Frontend)                  │
+│        Communicates via Inertia.js (Axios/XSRF)         │
 └──────────────────────┬──────────────────────────────────┘
-                       │  HTTPS (Authorization: Bearer <sanctum-token>)
+                       │  HTTPS (Session Cookie + CSRF Header)
 ┌──────────────────────▼──────────────────────────────────┐
 │             Web Server (Apache/Nginx on o2switch)        │
 └──────────────────────┬──────────────────────────────────┘
                        │
 ┌──────────────────────▼──────────────────────────────────┐
-│                   Laravel Application                   │
+│             Laravel Application & Monolith              │
 │  ┌───────────────────────────────────────────────────┐  │
-│  │  Global Middleware Stack (bootstrap/app.php)      │  │
+│  │  Web Middleware Group (bootstrap/app.php)         │  │
 │  │  ┌─────────┐ ┌────────┐ ┌─────────────┐ ┌──────┐  │  │
-│  │  │Cors     │ │Trust   │ │Trim/Convert │ │ReqId │  │  │
-│  │  │         │ │Proxies │ │EmptyStrings │ │      │  │  │
+│  │  │Start    │ │Verify  │ │ShareInertia │ │ReqId │  │  │
+│  │  │Session  │ │CSRF    │ │Data         │ │      │  │  │
 │  │  └─────────┘ └────────┘ └─────────────┘ └──────┘  │  │
 │  └───────────────────────────────────────────────────┘  │
 │  ┌───────────────────────────────────────────────────┐  │
-│  │  Router Layer (routes/api.php)                    │  │
-│  │  /api/v1/users     → UserController               │  │
-│  │  /api/v1/roles     → RoleController               │  │
-│  │  /api/v1/...       → ModuleController             │  │
+│  │  Router Layer (routes/web.php)                    │  │
+│  │  /products         → ProductController            │  │
+│  │  /users            → UserController               │  │
 │  └──────────────────────┬────────────────────────────┘  │
 │  ┌──────────────────────▼────────────────────────────┐  │
 │  │  Form Request (Validation & Authorization check)  │  │
 │  └──────────────────────┬────────────────────────────┘  │
+│  │  Validation Failures redirect back with session   │  │
+│  └──────────────────────┬────────────────────────────┘  │
 │  ┌──────────────────────▼────────────────────────────┐  │
-│  │  Controller Layer (thin — delegates to service)   │  │
+│  │  Controller Layer (thin — calls Service)          │  │
 │  └──────────────────────┬────────────────────────────┘  │
 │  ┌──────────────────────▼────────────────────────────┐  │
 │  │  Service Layer (business logic, transactions)     │  │
@@ -104,21 +105,25 @@ This directory (`/schema/`) is the **single, authoritative blueprint** for every
 ```
 Request
   │
-  ├─ 1. Global Middleware (TrustProxies, HandleCors, PreventRequestsDuringMaintenance, ValidatePostSize, TrimStrings, ConvertEmptyStringsToNull)
+  ├─ 1. Global Middleware (TrustProxies, PreventRequestsDuringMaintenance, ValidatePostSize, TrimStrings, ConvertEmptyStringsToNull)
   ├─ 2. Request ID Injection (custom middleware — injects unique correlation ID)
-  ├─ 3. Global Rate Limiter (throttle:api)
-  ├─ 4. Request Logger (correlation ID injected into log context)
-  ├─ 5. Route Matching
-  ├─ 6. Auth Guard (auth:sanctum — rejects unauthenticated)
+  ├─ 3. Web Middleware Group:
+  │    ├─ StartSession (manages user state)
+  │    ├─ ShareErrorsFromSession (injects validation errors)
+  │    ├─ VerifyCsrfToken (authenticates stateful mutation headers)
+  │    └─ HandleInertiaRequests (shares auth user & flash props globally)
+  ├─ 4. Request Logger
+  ├─ 5. Route Matching (routes/web.php)
+  ├─ 6. Web Auth Guard (auth middleware — redirects to /login if unauthenticated)
   ├─ 7. Permission Guard (RBAC check via Spatie middleware/policies)
-  ├─ 8. Form Request Validation (automatically validates input, throws ValidationException on failure)
-  ├─ 9. Controller (resolves dependency → call service method)
+  ├─ 8. Form Request Validation (intercepts input, redirects back with session errors on failure)
+  ├─ 9. Controller (calls service method → receives return values)
   ├─ 10. Service (executes business rules → interacts with Eloquent Models)
   ├─ 11. Eloquent Models (interact with MySQL database)
   ├─ 12. Audit Logger (Eloquent observers detect created/updated/deleted events and log changes)
-  ├─ 13. API Response Builder (Controller trait or JsonResource formats output to standard envelope)
+  ├─ 13. Inertia Response Renderer (Renders Inertia view with props, or redirects with session flashes)
   │
-  └─▶ Response
+  └─▶ Response (Inertia page payload or HTML page shell)
 ```
 
 ---
@@ -131,11 +136,11 @@ Request
 2. **Never deviate** from the patterns specified here unless the user explicitly overrides them.
 3. When creating a new module, follow the exact MVC/Service scaffold defined in [`_modules.md`](./_modules.md).
 4. When registering middleware, place it in the order defined in [`_middleware.md`](./_middleware.md).
-5. All controller JSON responses **must** use the formatting trait defined in [`_api_response.md`](./_api_response.md).
+5. All controllers rendering pages **must** return an Inertia response, and mutations **must** redirect back or to another route, following the standards defined in [`_inertia_response.md`](./_inertia_response.md).
 6. All database schema alterations **must** be expressed as standard Laravel migration files. Raw database adjustments are strictly prohibited.
 7. Environment variables **must** be defined in `config/` files before use, as detailed in [`_environment.md`](./_environment.md). **Never** call `env()` directly outside of configuration files.
-8. Every route **must** have validation (Form Requests), auth (Sanctum), and permission guards unless annotated `@public`.
-9. **Authentication is handled by Laravel Sanctum** — never implement custom JWT handling logic.
+8. Every route **must** have validation (Form Requests), auth (Web session), and permission guards unless annotated `@public`.
+9. **Authentication is handled by standard Laravel Session Auth (Web guard)** — never use stateful tokens or custom JWT handling logic.
 10. **Post-Task Completion**: After finishing the requested task, the agent MUST run the test suite and verify that the configurations cache correctly for production compatibility on o2switch.
 
 ---
@@ -149,3 +154,4 @@ Request
 | 1.2.0 | 2026-05-15 | Architect | Added mandatory Docker image creation after task completion |
 | 1.3.0 | 2026-05-15 | Architect | Added _filestructure.md and updated directory references |
 | 2.0.0 | 2026-07-16 | Developer | Re-architected entire suite to target Laravel / MySQL / Sanctum stack, optimized for o2switch shared hosting |
+| 3.0.0 | 2026-07-27 | Antigravity | Re-architected to use Inertia.js and React monorepo stack, replacing REST APIs and Sanctum tokens |
